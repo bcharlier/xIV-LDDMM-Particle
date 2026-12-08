@@ -30,7 +30,18 @@ class LossVarifoldNormBoundary_Partial(LossVarifoldNormBoundary):
         
         # TO DO: normalize weights?
         weights = self.Kd(qx,self.Ttilde,torch.ones((qx.shape[0],1)),self.w_T)
-        
+
+        # Min-max normalisation is undefined when every source particle sees the same density.
+        # - All zero (no source particle within reach of the target: zero overlap): the source is
+        #   wholly outside the observed support, so every weight is 0. The censored source measure
+        #   is then 0 and the varifold term reduces to its target-self part.
+        # - All equal and positive: no particle is less supported than another; every weight is 1
+        #   (the max-normalised value).
+        # Otherwise the original expression below runs unchanged (same operations, same autograd graph).
+        w_min, w_max = torch.min(weights.detach()), torch.max(weights.detach())
+        if not bool(w_max > w_min):
+            fill = 1.0 if bool(w_max > 0) else 0.0
+            return torch.full_like(weights, fill)
         normWeights = (weights - torch.min(weights))/(torch.max(weights) - torch.min(weights))
         return normWeights
     

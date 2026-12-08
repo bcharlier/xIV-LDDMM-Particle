@@ -14,6 +14,7 @@ class Model:
     log = []
     current_step = 0
     _savedir = None
+    stop_reason = None  # set by stoppingCondition: why optimize() stopped (see there)
 
     def __init__(self, *args):
         self.logs = {"full": [], "steps": []}
@@ -110,7 +111,10 @@ class Model:
 
             # Perform a step of optimization, and save the current state
             loss_step = self.optimizer.step(self.closure)
+            if not torch.is_tensor(loss_step):  # closure turned a NaN start loss into the float inf
+                loss_step = torch.tensor(loss_step)
             self.logs["steps"].append(loss_step.detach().cpu())
+            self.logs.setdefault("step_reports", []).append(dict(getattr(self.optimizer, "step_report", {}) or {}))
 
             self.saveState()
 
@@ -127,17 +131,36 @@ class Model:
     def stoppingCondition(self, wall_time=None):
 
         # check for NaN
-        if torch.isnan(self.logs["steps"][-1]):
-            print(f"Stopping: NaN encountered at iteration {self.current_step}.")
+        if torch.isnan(self.logs["steps"][-1]) or torch.isinf(self.logs["steps"][-1]):
+            print(f"Stopping: non-finite loss at iteration {self.current_step}.")
+            self.stop_reason = {"kind": "nonfinite_loss", "iteration": self.current_step}
             return 1
 
-        # check for convergence
+        # check for convergence: the start-of-step loss did not change (rtol 1e-5) over the previous step.
+        # That is a converged minimum only if the previous step actually moved; a step whose line searches
+        # all returned zero length is a line-search stop, reported as such (the stopping time is unchanged).
         if (self.current_step > 0) and torch.allclose(self.logs["steps"][-1], self.logs["steps"][-2]):
-            print(f"Stopping: Local minimum reached at iteration {self.current_step}.")
+            reports = self.logs.get("step_reports", [])
+            previous = reports[-2] if len(reports) > 1 else {}
+            last = reports[-1] if reports else {}
+            if previous.get("status") == "no_progress":
+                kind = ("line_search_nonfinite" if previous.get("nonfinite_trials", 0) > 0
+                        else "line_search_no_decrease")
+                print(f"Stopping: line search made no progress at iteration {self.current_step - 1} "
+                      f"({previous.get('nonfinite_trials', 0)} non-finite of {previous.get('evaluations')} "
+                      f"evaluations; max |grad| {previous.get('max_abs_grad_start', float('nan')):.3g}). "
+                      f"Not a verified local minimum.")
+            else:
+                kind = "loss_change_below_tolerance"
+                print(f"Stopping: Local minimum reached at iteration {self.current_step} "
+                      f"(loss change < 1e-5 relative after an accepted step).")
+            self.stop_reason = {"kind": kind, "iteration": self.current_step, "previous_step": previous,
+                                "last_step": last}
             return 1
 
         if self.current_step == self.steps:
             print(f"Stopping: Maximum number {self.steps} of iterations reached.")
+            self.stop_reason = {"kind": "max_iterations", "iteration": self.current_step}
             return 1
 
         # Check time limit

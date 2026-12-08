@@ -414,6 +414,8 @@ class sLBFGS(Optimizer):
         """backward keyword allows to avoid derivative computation during linesearch"""
         self._add_grad(t, d)
         loss = float(closure(backward=backward))
+        if loss != loss or loss in (float("inf"), float("-inf")):  # bookkeeping only (see step_report)
+            self.step_report["nonfinite_trials"] += 1
         flat_grad = self._gather_flat_grad()
         self._set_param(x)
         return loss, flat_grad
@@ -458,8 +460,18 @@ class sLBFGS(Optimizer):
         flat_grad = self._gather_flat_grad()
         opt_cond = flat_grad.abs().max() <= tolerance_grad
 
+        # What happened in this step, for Model's stopping messages (bookkeeping only: no effect on the
+        # iterates).  status: "gradient_tolerance" | "no_descent_direction" | "accepted" (at least one
+        # inner line search moved the parameters) | "no_progress" (every inner line search returned a
+        # zero step, i.e. found no decrease).  nonfinite_trials counts line-search trial losses that were
+        # NaN/inf (Model.closure turns NaN into inf).
+        self.step_report = {"status": None, "start_loss": loss, "end_loss": loss, "inner_iterations": 0,
+                            "accepted_steps": 0, "nonfinite_trials": 0, "evaluations": 1,
+                            "max_abs_grad_start": float(flat_grad.abs().max())}
+
         # optimal condition
         if opt_cond:
+            self.step_report["status"] = "gradient_tolerance"
             return orig_loss
 
         # tensors cached in state (for tracing)
@@ -550,6 +562,7 @@ class sLBFGS(Optimizer):
 
             # directional derivative is below tolerance
             if gtd > -tolerance_change:
+                self.step_report["status"] = "no_descent_direction"
                 break
 
             # optional line search: user function
@@ -609,6 +622,8 @@ class sLBFGS(Optimizer):
             # update func eval
             current_evals += ls_func_evals
             state["func_evals"] += ls_func_evals
+            self.step_report["inner_iterations"] += 1
+            self.step_report["accepted_steps"] += int(float(t) != 0.0)
 
             ############################################################
             # check conditions
@@ -639,4 +654,9 @@ class sLBFGS(Optimizer):
         state["prev_flat_grad"] = prev_flat_grad
         state["prev_loss"] = prev_loss
 
+        report = self.step_report
+        report["evaluations"] = current_evals
+        report["end_loss"] = float(loss)
+        if report["status"] is None or report["accepted_steps"] > 0:
+            report["status"] = "accepted" if report["accepted_steps"] > 0 else "no_progress"
         return orig_loss

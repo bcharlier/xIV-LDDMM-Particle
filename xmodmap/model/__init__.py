@@ -1,3 +1,4 @@
 from .CrossModalityBoundary import CrossModalityBoundary
+from .CrossModalityBoundaryMultiTerm import CrossModalityBoundaryMultiTerm, VarifoldTerm
 from .CrossModality import CrossModality
 from .SingleModality import SingleModality

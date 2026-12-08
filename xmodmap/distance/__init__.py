@@ -1,6 +1,7 @@
 from .LossVarifoldNorm import LossVarifoldNorm
 from .LossVarifoldNormBoundary import LossVarifoldNormBoundary
 from .LossVarifoldNormBoundary_Partial import LossVarifoldNormBoundary_Partial
+from .LossVarifoldNormCensored import LossVarifoldNormCensored, SmoothedIndicatorField
 
 from .SupportRestrictionReg import SupportRestrictionReg
 from .kl import PiRegularizationSystem as PiRegularizationSystem
